@@ -577,6 +577,17 @@ export async function updateEncryptedContent(
 }
 
 export async function seedIfEmpty(store) {
+  const allowSeed =
+    process.env.SEED_DEMO_DATA === "true" ||
+    (process.env.SEED_DEMO_DATA !== "false" &&
+      store.mode === "local" &&
+      process.env.NODE_ENV !== "production");
+
+  if (!allowSeed) {
+    console.log("[seed] Skipping demo seed (set SEED_DEMO_DATA=true to enable).");
+    return;
+  }
+
   const existingUsers = await store.countUsers();
   if (existingUsers > 0) return;
 
