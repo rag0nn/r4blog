@@ -1,109 +1,52 @@
-# r4blog
+# r4blog — Encrypted Markdown Space (Cloud Run + Firestore)
 
-r4blog is a multi-user Django application for encrypted Markdown posts, notes and projects. It preserves the red-card visual identity and White/Reading/Colorful themes of the original Flask application while adding accounts, private content, profiles, integrity revisions and a token-authenticated API.
+Modern, mobile-responsive full-stack rebuild of **r4blog** ready for **Google Cloud Run Starter Tier (`.cloud.run`)**, **Cloud Firestore (Native Mode)**, and **Google Sign-In (Firebase Authentication)**.
 
 ## Features
 
-- Separate `Post`, `Note` and `Project` tables built from a shared abstract model
-- Separate append-only revision tables with SHA-256 hash chaining
-- Fernet-encrypted Markdown at rest in SQLite
-- Public content plus owner/admin-only private content
-- Manual Markdown and UTF-8 `.md` uploads with a required first H1
-- Title, slug and permission-scoped decrypted-body search
-- Web create/update/download/soft-delete workflows
-- Static-avatar profiles, registration, login/logout and password reset
-- Separate REST endpoints for post, note and project create/update/download
-- Persistent White, Reading and Colorful themes
-- Responsive home, list, detail, profile, About Us and API Guide pages
-- Persistent English/Turkish interface selector for core navigation and actions
+- **Dual-Mode Firestore Store** ([`server/db.js`](server/db.js)) — Uses **Cloud Firestore Native Mode** (`@google-cloud/firestore`) automatically on Cloud Run or with `FIRESTORE_EMULATOR_HOST`, falling back seamlessly to a local Firestore-compatible vault (`data/local-firestore.json`) offline.
+- **AES-256-GCM Encryption at Rest** ([`server/crypto.js`](server/crypto.js)) — Markdown bodies and revision snapshots are encrypted before reaching Firestore.
+- **SHA-256 Hash-Chained Revisions with Privacy Guard** — Append-only revision history verified cryptographically; snapshot bodies are shown only to owners/admins while integrity proofs remain public.
+- **Google Sign-In + One-Time Name Onboarding** — Firebase Auth Google popup when `VITE_FIREBASE_*` keys are configured, plus immutable display names (set once on signup).
+- **Clean REST API (`/api/...`) + Personal API Keys + Pagination** — Create/revise/download `posts`, `notes`, `projects` with `?limit=&cursor=` pagination and SHA-256-hashed personal `r4_...` keys managed from your Profile page.
+- **Manual Tags & Personal Constellation** — Tag entries (comma-separated, up to 8) to draw intentional links inside each user's personal Constellation graph (`/users/{username}/constellation`).
+- **Level-1 Admin Backup & Restore** — Admin-only (`is_staff`) full-database & single-member `.json` exports (encrypted or decrypted, API keys excluded) plus [`scripts/restore-backup.mjs`](scripts/restore-backup.mjs).
+- **Playful Touches** — Gravity Dial (`1.0g / 0.0g / -0.5g`) with 3 slow right-edge dots, procedural Web Audio (*Hearth Crackle*, undulating *Drizzle*, *Key Clicks*), Command Palette (`⌘K`), Zen Writer, 4 themes (`White`, `Reading`, `Colorful`, `Midnight`), and TR/EN bilingual UI.
 
-## Local setup
-
-Python 3.13 is recommended for the current Django 6 project.
+## Run Locally
 
 ```bash
-cd new/r4blog
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-cp .env.example .env
+npm install
+npm run build
+npm start
 ```
 
-Generate a Fernet key and put its complete output in `.env` as `CONTENT_ENCRYPTION_KEY`:
+Open `http://127.0.0.1:8080`.
+
+## Deploy to `.cloud.run` (Starter Tier)
+
+Inside an **Antigravity Remote Agent** connected to this branch (or locally once `gcloud` + `alpha` are installed and authenticated):
 
 ```bash
-python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+npm install
+npm run build
+
+CLOUDSDK_CORE_INTERACTIVE_UX_STYLE=OFF gcloud alpha run deploy r4blog \
+  --project=<PROJECT_ID> \
+  --source . \
+  --no-build \
+  --base-image=nodejs22 \
+  --run-upload \
+  --region=<REGION> \
+  --allow-unauthenticated \
+  --max=1 \
+  --no-cpu-boost \
+  --quiet
 ```
 
-Generate and set a separate strong `DJANGO_SECRET_KEY`, then initialize and run the application:
+### Important Environment Variables
+- `CONTENT_ENCRYPTION_KEY`: Strong 64-hex-char AES-256-GCM key (**back this up separately — losing it makes encrypted data unrecoverable!**).
+- `GOOGLE_CLOUD_PROJECT`: Your GCP/Starter Tier project ID (enables Cloud Firestore Native Mode).
+- `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID`: Enables live **Google Sign-In**.
 
-```bash
-python manage.py migrate
-python manage.py createsuperuser
-python manage.py runserver
-```
-
-Open `http://127.0.0.1:8000/`. The in-app API documentation is at `/api-guide/`.
-
-## Tests and checks
-
-```bash
-python manage.py check
-python manage.py makemigrations --check --dry-run
-python manage.py test
-```
-
-The tests cover encryption, H1/file validation, slug collisions, revision immutability and atomicity, web object permissions, search leakage, profiles, soft deletion, token lifecycle and all three API resource types.
-
-## Content rules
-
-- The first non-empty line must be exactly one Markdown H1, for example `# My title`.
-- Title and slug/tag are server-derived. A title change during update changes the slug.
-- Slug collisions within one content type become `slug-2`, `slug-3`, and so on.
-- Submit either manual Markdown or one UTF-8 `.md` file, never both.
-- Content is limited to 2 MB.
-- Markdown supports fenced code, tables, links, lists, blockquotes and external images.
-- Categories and separate keyword/tag tables are intentionally not used; the slug is the displayed tag.
-
-## Avatars
-
-Allowed avatars are centrally declared in `accounts/constants.py` as an `(internal key, label)` choice and a matching static path. Add a new SVG/PNG under `static/blog/avatars/`, add its key to `AVATAR_CHOICES`, and map the key in `AVATAR_PATHS`. Arbitrary user file uploads and arbitrary paths are not accepted.
-
-## Encryption and search
-
-Markdown bodies and revision snapshots are encrypted before they reach SQLite. Titles, slugs, visibility and hashes remain plaintext so the application can route, list and verify records. Back up `CONTENT_ENCRYPTION_KEY` securely: losing it makes all existing content unrecoverable. Do not change the key without implementing a controlled rotation migration.
-
-Because bodies are encrypted, SQLite cannot use plaintext full-text search. r4blog first narrows candidates to records the requester may see, decrypts only those records in the application process, searches title/slug/body case-insensitively and then paginates. This is deliberately suitable for the current small SQLite deployment, not a large corpus. A larger installation should add a carefully designed protected search index or another search architecture.
-
-## Revision integrity
-
-Every create and update writes an encrypted snapshot to the type-specific revision table in the same database transaction. Each revision records the actor, UTC time, plaintext content SHA-256, previous chain hash and a new chain hash over canonical metadata. Revision models reject application-level update/delete operations and Django admin exposes them read-only. Soft-deleting visible content retains all revisions.
-
-This is an application-level tamper-evidence mechanism. A database administrator can ultimately replace the whole database, and the chain is not an independent notary, blockchain or trusted external timestamp. Export a chain head to an independent trusted timestamp service if third-party date proof is required.
-
-## Security warning: raw HTML
-
-The product specification explicitly requires Markdown raw HTML to remain enabled and unsanitized. In a multi-user site this permits **stored cross-site scripting (XSS)**: a malicious author can publish HTML/JavaScript that runs in a reader's same-origin session. This can undermine CSRF protection and account confidentiality. Do not deploy registrations to untrusted users with this behavior unchanged. Before a public production launch, either sanitize rendered HTML with a strict allowlist or render untrusted content in an appropriately sandboxed, separate origin.
-
-Web forms retain Django CSRF protection, private responses use no-store/private cache headers, API mutations require tokens, object-level checks are applied before decryption, file limits are enforced on the server, and encrypted bodies are omitted from admin lists.
-
-## API summary
-
-Authenticate at `POST /api/v1/auth/token/` with username/password, then send `Authorization: Token <token>`. Revoke at `POST /api/v1/auth/revoke/`.
-
-For each plural resource (`posts`, `notes`, `projects`):
-
-- `POST /api/v1/<resource>/` — create owned content
-- `PUT|PATCH /api/v1/<resource>/<slug>/` — update owned content
-- `GET /api/v1/<resource>/<slug>/download/` — download Markdown
-
-Public downloads are anonymous. Private downloads require the owner or staff/admin. The API intentionally has no list, JSON detail, delete or revision endpoint. See `/api-guide/` for copy-ready curl examples and validation rules.
-
-## Production checklist
-
-- Set `DJANGO_DEBUG=False`, a unique `DJANGO_SECRET_KEY` and exact `DJANGO_ALLOWED_HOSTS`.
-- Store the Fernet key in a secrets manager and back it up separately from the database.
-- Configure HTTPS, secure cookies, HSTS, a production email backend and static-file serving.
-- Resolve the raw HTML/XSS warning before admitting untrusted authors.
-- Run `python manage.py check --deploy` and review every warning.
-- Back up both SQLite and the encryption key; test restoration.
+To make your own Google account an admin (`is_staff`), set `is_staff: true` on your user document in Firestore `users/{uid}`.

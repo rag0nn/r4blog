@@ -1,0 +1,10 @@
+.git
+.env
+.env.*
+!.env.example
+data/
+*.log
+.DS_Store
+src/
+tsconfig.json
+vite.config.ts
